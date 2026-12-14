@@ -1,4 +1,4 @@
-module github.com/CyberTKR/line-go
+module github.com/bheghenkz/smilego-line
 
 go 1.23.0
 

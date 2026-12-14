@@ -13,12 +13,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/CyberTKR/line-go/api"
-	"github.com/CyberTKR/line-go/config"
-	"github.com/CyberTKR/line-go/e2ee"
-	"github.com/CyberTKR/line-go/service"
-	"github.com/CyberTKR/line-go/storage"
-	"github.com/CyberTKR/line-go/transport"
+	"github.com/bheghenkz/smilego-line/api"
+	"github.com/bheghenkz/smilego-line/config"
+	"github.com/bheghenkz/smilego-line/e2ee"
+	"github.com/bheghenkz/smilego-line/service"
+	"github.com/bheghenkz/smilego-line/storage"
+	"github.com/bheghenkz/smilego-line/transport"
 )
 
 type Client struct {

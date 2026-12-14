@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/CyberTKR/line-go/protocol"
+	"github.com/bheghenkz/smilego-line/protocol"
 )
 
 func temporaryServiceError(method string) error {

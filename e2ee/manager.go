@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/CyberTKR/line-go/protocol"
-	"github.com/CyberTKR/line-go/service"
-	"github.com/CyberTKR/line-go/storage"
+	"github.com/bheghenkz/smilego-line/protocol"
+	"github.com/bheghenkz/smilego-line/service"
+	"github.com/bheghenkz/smilego-line/storage"
 )
 
 const (

@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"net/url"
 
-	"github.com/CyberTKR/line-go/service"
-	"github.com/CyberTKR/line-go/storage"
+	"github.com/bheghenkz/smilego-line/service"
+	"github.com/bheghenkz/smilego-line/storage"
 )
 
 type Event struct {

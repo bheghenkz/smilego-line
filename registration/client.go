@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/CyberTKR/line-go/api"
-	"github.com/CyberTKR/line-go/protocol"
+	"github.com/bheghenkz/smilego-line/api"
+	"github.com/bheghenkz/smilego-line/protocol"
 )
 
 type Config struct {

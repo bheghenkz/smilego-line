@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	"github.com/CyberTKR/line-go/protocol"
-	"github.com/CyberTKR/line-go/transport"
+	"github.com/bheghenkz/smilego-line/protocol"
+	"github.com/bheghenkz/smilego-line/transport"
 )
 
 type Error struct {

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/CyberTKR/line-go/service"
+	"github.com/bheghenkz/smilego-line/service"
 )
 
 type Contact struct {

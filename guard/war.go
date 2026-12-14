@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	lineclient "github.com/CyberTKR/line-go/client"
+	lineclient "github.com/bheghenkz/smilego-line/client"
 )
 
 type warRuntime struct {

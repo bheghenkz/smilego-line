@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const moduleName = "github.com/CyberTKR/line-go"
+const moduleName = "github.com/bheghenkz/smilego-line"
 
 func defaultSessionPath() string {
 	if value := os.Getenv("LINEGO_SESSION_PATH"); value != "" {

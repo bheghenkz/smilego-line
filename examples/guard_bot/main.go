@@ -9,10 +9,10 @@ import (
 	"runtime"
 	"syscall"
 
-	lineclient "github.com/CyberTKR/line-go/client"
-	"github.com/CyberTKR/line-go/config"
-	"github.com/CyberTKR/line-go/guard"
-	"github.com/CyberTKR/line-go/multi"
+	lineclient "github.com/bheghenkz/smilego-line/client"
+	"github.com/bheghenkz/smilego-line/config"
+	"github.com/bheghenkz/smilego-line/guard"
+	"github.com/bheghenkz/smilego-line/multi"
 )
 
 func main() {

@@ -13,15 +13,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/CyberTKR/line-go/auth"
-	lineclient "github.com/CyberTKR/line-go/client"
-	"github.com/CyberTKR/line-go/config"
-	"github.com/CyberTKR/line-go/multi"
-	"github.com/CyberTKR/line-go/qrdisplay"
-	"github.com/CyberTKR/line-go/registration"
-	"github.com/CyberTKR/line-go/service"
-	"github.com/CyberTKR/line-go/storage"
-	"github.com/CyberTKR/line-go/transport"
+	"github.com/bheghenkz/smilego-line/auth"
+	lineclient "github.com/bheghenkz/smilego-line/client"
+	"github.com/bheghenkz/smilego-line/config"
+	"github.com/bheghenkz/smilego-line/multi"
+	"github.com/bheghenkz/smilego-line/qrdisplay"
+	"github.com/bheghenkz/smilego-line/registration"
+	"github.com/bheghenkz/smilego-line/service"
+	"github.com/bheghenkz/smilego-line/storage"
+	"github.com/bheghenkz/smilego-line/transport"
 )
 
 func main() {

@@ -8,8 +8,8 @@ import (
 	"os"
 	"sync"
 
-	lineclient "github.com/CyberTKR/line-go/client"
-	"github.com/CyberTKR/line-go/config"
+	lineclient "github.com/bheghenkz/smilego-line/client"
+	"github.com/bheghenkz/smilego-line/config"
 )
 
 type Account struct {

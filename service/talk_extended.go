@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/CyberTKR/line-go/protocol"
+	"github.com/bheghenkz/smilego-line/protocol"
 )
 
 type ChatUpdate struct {

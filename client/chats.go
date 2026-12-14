@@ -9,8 +9,8 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/CyberTKR/line-go/e2ee"
-	"github.com/CyberTKR/line-go/service"
+	"github.com/bheghenkz/smilego-line/e2ee"
+	"github.com/bheghenkz/smilego-line/service"
 )
 
 type Chat struct {

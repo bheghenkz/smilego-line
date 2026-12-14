@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/CyberTKR/line-go/service"
+	"github.com/bheghenkz/smilego-line/service"
 )
 
 func stringListResult(method string, result any) ([]string, error) {

@@ -9,8 +9,8 @@ import (
 	"syscall"
 	"time"
 
-	lineclient "github.com/CyberTKR/line-go/client"
-	"github.com/CyberTKR/line-go/config"
+	lineclient "github.com/bheghenkz/smilego-line/client"
+	"github.com/bheghenkz/smilego-line/config"
 )
 
 const workers = 4
