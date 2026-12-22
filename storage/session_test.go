@@ -11,8 +11,17 @@ func TestFileSaveLoadAndPermissions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "session.json")
 	want := Session{
 		AccessToken:  "access",
+		PrimaryToken: "u0123456789abcdef:primary",
 		RefreshToken: "refresh",
 		MID:          "u0123456789abcdef",
+		DeviceKeys: []DeviceKey{
+			{
+				KeyID:      123,
+				Version:    1,
+				PrivateKey: "test-private-key",
+				PublicKey:  "test-public-key",
+			},
+		},
 		SyncState: SyncState{
 			Revision:           11,
 			GlobalRevision:     12,

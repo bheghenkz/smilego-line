@@ -3,13 +3,14 @@ package config
 import "time"
 
 type Config struct {
-	Host        string
-	Application string
-	UserAgent   string
-	Language    string
-	Timeout     time.Duration
-	SessionPath string
-	Debug       bool
+	Host          string
+	Application   string
+	UserAgent     string
+	SystemVersion string
+	Language      string
+	Timeout       time.Duration
+	SessionPath   string
+	Debug         bool
 }
 
 func FromEnv() Config {

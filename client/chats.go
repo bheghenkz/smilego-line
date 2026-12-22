@@ -181,26 +181,48 @@ func (c *Client) SendAllMention(ctx context.Context, to string, toType *int32) (
 }
 
 func (c *Client) SendMentions(ctx context.Context, to, heading string, names, mids, suffixes []string, toType *int32) (Message, error) {
+	return c.SendMentionsWithPrefixes(ctx, to, heading, names, mids, nil, suffixes, toType)
+}
+
+// SendMentionsWithPrefixes sends real LINE mentions with optional text before and after each mention.
+func (c *Client) SendMentionsWithPrefixes(ctx context.Context, to, heading string, names, mids, prefixes, suffixes []string, toType *int32) (Message, error) {
 	if len(names) != len(mids) || len(mids) == 0 {
 		return Message{}, fmt.Errorf("mention name/MID list is invalid")
 	}
+	if len(prefixes) != 0 && len(prefixes) != len(mids) {
+		return Message{}, fmt.Errorf("mention prefix/MID list is invalid")
+	}
+
 	var text strings.Builder
 	text.WriteString(heading)
+
 	type mentionee struct{ S, E, M string }
 	document := struct {
 		Mentionees []mentionee `json:"MENTIONEES"`
 	}{}
+
 	for index, mid := range mids {
 		text.WriteString("\n")
+		if index < len(prefixes) {
+			text.WriteString(prefixes[index])
+		}
+
 		start := len(utf16.Encode([]rune(text.String())))
 		label := "@" + names[index]
 		text.WriteString(label)
 		end := start + len(utf16.Encode([]rune(label)))
-		document.Mentionees = append(document.Mentionees, mentionee{S: strconv.Itoa(start), E: strconv.Itoa(end), M: mid})
+
+		document.Mentionees = append(document.Mentionees, mentionee{
+			S: strconv.Itoa(start),
+			E: strconv.Itoa(end),
+			M: mid,
+		})
+
 		if index < len(suffixes) && suffixes[index] != "" {
 			text.WriteString(" " + suffixes[index])
 		}
 	}
+
 	raw, err := json.Marshal(document)
 	if err != nil {
 		return Message{}, err
@@ -226,22 +248,21 @@ func (c *Client) sendMessageWithMetadata(ctx context.Context, to, text string, t
 	c.messageMu.RLock()
 	_, knownEncrypted := c.encrypted[to]
 	c.messageMu.RUnlock()
-	var result any
-	var err error
-	if knownEncrypted {
-		result, err = c.sendEncrypted(ctx, to, text, selected, extra)
-	} else {
-		result, err = c.Talk.SendMessageWithMetadata(ctx, c.accessToken(), to, text, selected, extra)
-		if err != nil {
-			var serviceError *service.Error
-			if errors.As(err, &serviceError) {
-				if code, ok := serviceError.Code(); ok && code == 82 {
-					c.markEncrypted(to)
-					result, err = c.sendEncrypted(ctx, to, text, selected, extra)
-				}
-			}
-		}
-	}
+	result, err := sendWithE2EEFallback(
+		knownEncrypted,
+		func() (any, error) {
+			return c.Talk.SendMessageWithMetadata(ctx, c.accessToken(), to, text, selected, extra)
+		},
+		func() (any, error) {
+			return c.sendEncrypted(ctx, to, text, selected, extra)
+		},
+		func() {
+			c.markEncrypted(to)
+		},
+		func() {
+			c.unmarkEncrypted(to)
+		},
+	)
 	if err != nil {
 		return Message{}, err
 	}
@@ -259,15 +280,78 @@ func (c *Client) sendMessageWithMetadata(ctx context.Context, to, text string, t
 	return message, nil
 }
 
+func sendWithE2EEFallback(
+	knownEncrypted bool,
+	sendPlain func() (any, error),
+	sendEncrypted func() (any, error),
+	markEncrypted func(),
+	unmarkEncrypted func(),
+) (any, error) {
+	if knownEncrypted {
+		result, err := sendEncrypted()
+		if err == nil {
+			markEncrypted()
+			return result, nil
+		}
+
+		var serviceError *service.Error
+		if errors.As(err, &serviceError) {
+			code, ok := serviceError.Code()
+			if ok && code == 98 && serviceError.Reason() == "member settings off" {
+				unmarkEncrypted()
+				plainResult, plainErr := sendPlain()
+				if plainErr != nil {
+					return plainResult, fmt.Errorf(
+						"E2EE rejected (code=98 reason=%q); plain fallback failed: %w",
+						serviceError.Reason(), plainErr,
+					)
+				}
+				return plainResult, nil
+			}
+		}
+		return result, fmt.Errorf("E2EE send to known encrypted chat: %w", err)
+	}
+
+	result, err := sendPlain()
+	if err == nil {
+		return result, nil
+	}
+
+	var serviceError *service.Error
+	if !errors.As(err, &serviceError) {
+		return result, err
+	}
+
+	code, ok := serviceError.Code()
+	if !ok || code != 82 {
+		return result, err
+	}
+
+	encryptedResult, encryptedErr := sendEncrypted()
+	if encryptedErr != nil {
+		return encryptedResult, fmt.Errorf(
+			"plain send rejected (code=%d reason=%q); E2EE fallback failed: %w",
+			code, serviceError.Reason(), encryptedErr,
+		)
+	}
+
+	markEncrypted()
+	return encryptedResult, nil
+}
+
 func (c *Client) sendEncrypted(ctx context.Context, to, text string, toType int32, extra map[string]string) (any, error) {
 	from, metadata, chunks, err := c.E2EE.EncryptText(ctx, to, text)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("E2EE encryption/key preparation: %w", err)
 	}
 	for key, value := range extra {
 		metadata[key] = value
 	}
-	return c.Talk.SendEncryptedMessage(ctx, c.accessToken(), from, to, toType, metadata, chunks)
+	result, err := c.Talk.SendEncryptedMessage(ctx, c.accessToken(), from, to, toType, metadata, chunks)
+	if err != nil {
+		return result, fmt.Errorf("E2EE sendMessage RPC: %w", err)
+	}
+	return result, nil
 }
 
 func (c *Client) ResolveMessageText(ctx context.Context, message *Message) (string, error) {
@@ -280,11 +364,6 @@ func (c *Client) ResolveMessageText(ctx context.Context, message *Message) (stri
 	if len(message.Chunks) == 0 {
 		return "", nil
 	}
-	target := message.To
-	if message.ToType == 0 && message.To == c.Session.MID && message.From != "" {
-		target = message.From
-	}
-	c.markEncrypted(target)
 	text, err := c.E2EE.DecryptText(ctx, e2ee.Message{
 		To: message.To, From: message.From, ToType: message.ToType,
 		ContentType: message.ContentType, Metadata: message.Metadata, Chunks: message.Chunks,
@@ -302,6 +381,15 @@ func (c *Client) markEncrypted(target string) {
 	}
 	c.messageMu.Lock()
 	c.encrypted[target] = struct{}{}
+	c.messageMu.Unlock()
+}
+
+func (c *Client) unmarkEncrypted(target string) {
+	if target == "" {
+		return
+	}
+	c.messageMu.Lock()
+	delete(c.encrypted, target)
 	c.messageMu.Unlock()
 }
 

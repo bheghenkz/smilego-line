@@ -45,28 +45,151 @@ func Open(configuration config.Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	if session.AccessToken == "" {
+	return openSession(configuration, session)
+}
+
+func openSession(configuration config.Config, session storage.Session) (*Client, error) {
+	if session.Token() == "" {
 		return nil, fmt.Errorf("no saved session; run 'linego qr' or 'linego register' first")
 	}
-	if session.Application != "" {
+	if configuration.Application == "" {
 		configuration.Application = session.Application
 	}
-	if session.UserAgent != "" {
+	if configuration.UserAgent == "" {
 		configuration.UserAgent = session.UserAgent
 	}
-	httpClient, err := transport.New(configuration.Host, configuration.Application, configuration.UserAgent, configuration.Language, configuration.Timeout)
+	if configuration.SystemVersion == "" {
+		configuration.SystemVersion = session.SystemVersion
+	}
+
+	if configuration.SystemVersion != "" &&
+		session.SystemVersion != configuration.SystemVersion {
+		session.SystemVersion = configuration.SystemVersion
+
+		store := storage.File{Path: configuration.SessionPath}
+		if err := store.Save(session); err != nil {
+			return nil, fmt.Errorf("save updated session system version: %w", err)
+		}
+	}
+
+	httpClient, err := transport.New(
+		configuration.Host,
+		configuration.Application,
+		configuration.UserAgent,
+		configuration.Language,
+		configuration.Timeout,
+	)
 	if err != nil {
 		return nil, err
 	}
+
 	client := &Client{
-		Config: configuration, Session: session, Transport: httpClient,
-		Talk: service.NewTalk(httpClient), tokenRefresh: service.NewAccessTokenRefresh(httpClient), store: store,
-		encrypted: make(map[string]struct{}), contacts: make(map[string]struct{}),
+		Config:       configuration,
+		Session:      session,
+		Transport:    httpClient,
+		Talk:         service.NewTalk(httpClient),
+		tokenRefresh: service.NewAccessTokenRefresh(httpClient),
+		store:        storage.File{Path: configuration.SessionPath},
+		encrypted:    make(map[string]struct{}),
+		contacts:     make(map[string]struct{}),
 	}
-	client.Talk.SetAccessToken(session.AccessToken)
-	client.Talk.SetTokenRefresher(client.refreshExpiredAccessToken)
+	client.Talk.SetAccessToken(session.Token())
+
+	if session.PrimaryToken == "" && session.RefreshToken != "" {
+		client.Talk.SetTokenRefresher(client.refreshExpiredAccessToken)
+	}
 	client.E2EE = e2ee.New(session, client.Talk)
+
 	return client, nil
+}
+
+func LoginPrimaryToken(ctx context.Context, configuration config.Config, token string) (*Client, service.Profile, error) {
+	if strings.TrimSpace(token) == "" {
+		return nil, service.Profile{}, fmt.Errorf("primary token is empty")
+	}
+	if configuration.SessionPath == "" {
+		return nil, service.Profile{}, fmt.Errorf("session path is empty")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	httpClient, err := transport.New(
+		configuration.Host,
+		configuration.Application,
+		configuration.UserAgent,
+		configuration.Language,
+		configuration.Timeout,
+	)
+	if err != nil {
+		return nil, service.Profile{}, err
+	}
+	defer httpClient.CloseIdleConnections()
+
+	talk := service.NewTalk(httpClient)
+	profile, err := talk.GetProfile(ctx, token)
+	if err != nil {
+		return nil, service.Profile{}, fmt.Errorf("Primary Token authentication failed: %w", err)
+	}
+
+	store := storage.File{Path: configuration.SessionPath}
+	previous, err := store.Load()
+	if err != nil {
+		return nil, service.Profile{}, fmt.Errorf("load existing session: %w", err)
+	}
+
+	session := mergePrimaryTokenSession(
+		previous,
+		profile.MID,
+		token,
+		configuration.Application,
+		configuration.UserAgent,
+		configuration.SystemVersion,
+	)
+
+	opened, err := openSession(configuration, session)
+	if err != nil {
+		return nil, service.Profile{}, fmt.Errorf("open authenticated client: %w", err)
+	}
+
+	if err := store.Save(opened.Session); err != nil {
+		opened.Close()
+		return nil, service.Profile{}, fmt.Errorf("save Primary Token session: %w", err)
+	}
+
+	return opened, profile, nil
+}
+
+func mergePrimaryTokenSession(
+	previous storage.Session,
+	mid string,
+	token string,
+	application string,
+	userAgent string,
+	systemVersion string,
+) storage.Session {
+	session := storage.Session{}
+	if previous.MID != "" && previous.MID == mid {
+		session = previous
+	}
+
+	session.PrimaryToken = token
+	session.AccessToken = ""
+	session.RefreshToken = ""
+	session.TokenRefreshAt = 0
+	session.MID = mid
+
+	if application != "" {
+		session.Application = application
+	}
+	if userAgent != "" {
+		session.UserAgent = userAgent
+	}
+	if systemVersion != "" {
+		session.SystemVersion = systemVersion
+	}
+
+	return session
 }
 
 func (c *Client) Close() { c.Transport.CloseIdleConnections() }
@@ -74,15 +197,21 @@ func (c *Client) Close() { c.Transport.CloseIdleConnections() }
 func (c *Client) accessToken() string {
 	c.sessionMu.RLock()
 	defer c.sessionMu.RUnlock()
-	return c.Session.AccessToken
+	return c.Session.Token()
 }
 
 func (c *Client) RefreshAccessToken(ctx context.Context) error {
+	if c.Session.PrimaryToken != "" {
+		return fmt.Errorf("Primary Token sessions do not support Access Token refresh")
+	}
 	_, err := c.refreshAccessToken(ctx, "", true)
 	return err
 }
 
 func (c *Client) EnsureAccessToken(ctx context.Context) error {
+	if c.Session.PrimaryToken != "" {
+		return nil
+	}
 	c.sessionMu.RLock()
 	refreshToken := c.Session.RefreshToken
 	refreshAt := c.Session.TokenRefreshAt
@@ -110,6 +239,9 @@ func (c *Client) refreshExpiredAccessToken(ctx context.Context, failedToken stri
 }
 
 func (c *Client) refreshAccessToken(ctx context.Context, failedToken string, force bool) (string, error) {
+	if c.Session.PrimaryToken != "" {
+		return "", fmt.Errorf("Primary Token sessions do not support Access Token refresh")
+	}
 	c.refreshMu.Lock()
 	defer c.refreshMu.Unlock()
 
@@ -211,15 +343,27 @@ func (c *Client) GetProfile(ctx context.Context) (service.Profile, error) {
 	return c.Talk.GetProfile(ctx, c.accessToken())
 }
 
+func persistDeviceKey(session *storage.Session, key storage.DeviceKey, save func(storage.Session) error) error {
+	for i := range session.DeviceKeys {
+		if session.DeviceKeys[i].KeyID == key.KeyID {
+			session.DeviceKeys[i] = key
+			return save(*session)
+		}
+	}
+	session.DeviceKeys = append(session.DeviceKeys, key)
+	return save(*session)
+}
+
 func (c *Client) SyncE2EESelfKey(ctx context.Context) (bool, error) {
 	key, changed, err := c.E2EE.SyncSelfKey(ctx)
 	if err != nil || !changed {
 		return changed, err
 	}
+
 	c.sessionMu.Lock()
 	defer c.sessionMu.Unlock()
-	c.Session.DeviceKeys = append(c.Session.DeviceKeys, key)
-	if err := c.store.Save(c.Session); err != nil {
+
+	if err := persistDeviceKey(&c.Session, key, c.store.Save); err != nil {
 		return false, fmt.Errorf("new E2EE device key could not be registered: %w", err)
 	}
 	return true, nil
@@ -250,6 +394,9 @@ func (c *Client) SyncOnce(ctx context.Context, count int32) ([]Operation, bool, 
 	if operationResponse, ok := response[1].(map[int16]any); ok {
 		rawOperations, _ := operationResponse[1].([]any)
 		for _, raw := range rawOperations {
+			if rawMap, ok := raw.(map[int16]any); ok && int64Field(rawMap, 3) == 26 {
+			}
+
 			operation, ok := parseOperation(raw)
 			if !ok {
 				continue
@@ -435,7 +582,7 @@ func urgentOperation(operationType int32) bool {
 
 func criticalOperation(operationType int32) bool {
 	switch operationType {
-	case 60, 122, 126:
+	case 60, 122, 126, 130:
 		return true
 	default:
 		return false

@@ -22,6 +22,14 @@ const (
 	binaryList   byte = 15
 )
 
+func EncodeBinaryStruct(fields []Field) ([]byte, error) {
+	w := binaryWriter{data: make([]byte, 0, 128)}
+	if err := w.structValue(fields); err != nil {
+		return nil, err
+	}
+	return w.data, nil
+}
+
 func EncodeBinaryCall(name string, fields []Field, sequenceID uint64) ([]byte, error) {
 	w := binaryWriter{data: make([]byte, 0, 256)}
 	w.i32(-2147418111)

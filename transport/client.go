@@ -107,3 +107,55 @@ func (c *Client) Post(ctx context.Context, path string, payload []byte, accessTo
 }
 
 func (c *Client) CloseIdleConnections() { c.http.CloseIdleConnections() }
+
+// GetURL performs an authenticated GET against an absolute URL using the
+// existing LINE HTTP client and connection pool.
+const maxURLResponseBytes int64 = 100 << 20
+
+func (c *Client) GetURL(ctx context.Context, rawURL, accessToken string, headers http.Header) ([]byte, http.Header, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline && c.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("LINE GET request: %w", err)
+	}
+	request.Header.Set("accept", "application/json, text/plain, */*")
+	request.Header.Set("user-agent", c.userAgent)
+	request.Header.Set("x-line-application", c.application)
+	if accessToken != "" {
+		request.Header.Set("x-line-access", accessToken)
+	}
+	for key, values := range headers {
+		for _, value := range values {
+			request.Header.Add(key, value)
+		}
+	}
+
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, nil, fmt.Errorf("LINE GET connection error: %w", err)
+	}
+	defer response.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxURLResponseBytes+1))
+	if err != nil {
+		return nil, response.Header, fmt.Errorf("LINE GET response read: %w", err)
+	}
+	if int64(len(body)) > maxURLResponseBytes {
+		return nil, response.Header, fmt.Errorf(
+			"LINE GET response exceeds maximum size of %d bytes",
+			maxURLResponseBytes,
+		)
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, response.Header, &HTTPError{Status: response.StatusCode, Body: body}
+	}
+	return body, response.Header, nil
+}

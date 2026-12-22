@@ -21,6 +21,7 @@ type Event struct {
 
 type Credentials struct {
 	AccessToken  string
+	PrimaryToken string
 	RefreshToken string
 	Certificate  string
 	MID          string
@@ -160,6 +161,7 @@ func (c *Client) LoginQR(ctx context.Context, previous storage.Session, emit fun
 func (c Credentials) Session() storage.Session {
 	return storage.Session{
 		AccessToken:  c.AccessToken,
+		PrimaryToken: c.PrimaryToken,
 		RefreshToken: c.RefreshToken,
 		Certificate:  c.Certificate,
 		MID:          c.MID,
@@ -227,4 +229,22 @@ func normalizeJSON(value any) any {
 	default:
 		return value
 	}
+}
+
+func (c *Client) LoginPrimaryToken(ctx context.Context, token string) (Credentials, service.Profile, error) {
+	if token == "" {
+		return Credentials{}, service.Profile{}, fmt.Errorf("primary token is empty")
+	}
+
+	profile, err := c.talk.GetProfile(ctx, token)
+	if err != nil {
+		return Credentials{}, service.Profile{}, fmt.Errorf("primary token authentication failed: %w", err)
+	}
+
+	credentials := Credentials{
+		PrimaryToken: token,
+		MID:          profile.MID,
+	}
+
+	return credentials, profile, nil
 }

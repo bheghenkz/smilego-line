@@ -5,16 +5,21 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"sync"
 	"time"
+
+	"golang.org/x/crypto/hkdf"
 
 	"github.com/bheghenkz/smilego-line/protocol"
 	"github.com/bheghenkz/smilego-line/service"
@@ -25,6 +30,8 @@ const (
 	cacheTTL       = 5 * time.Minute
 	negotiationTTL = time.Minute
 )
+
+var ErrDeviceKeyNotFound = errors.New("E2EE device key was not found")
 
 type timedKey struct {
 	expires time.Time
@@ -75,14 +82,21 @@ func (m *Manager) SyncSelfKey(ctx context.Context) (storage.DeviceKey, bool, err
 		return storage.DeviceKey{}, false, err
 	}
 	if _, err := m.ownKey(negotiated.id); err == nil {
+		for _, key := range m.session.DeviceKeys {
+			if key.KeyID == negotiated.id {
+				return key, true, nil
+			}
+		}
 		return storage.DeviceKey{}, false, nil
+	} else if !errors.Is(err, ErrDeviceKeyNotFound) {
+		return storage.DeviceKey{}, false, fmt.Errorf("load existing E2EE device key: %w", err)
 	}
 	privateKey, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return storage.DeviceKey{}, false, err
 	}
 	publicBytes := privateKey.PublicKey().Bytes()
-	result, err := m.talk.RegisterE2EEPublicKey(ctx, m.session.AccessToken, publicBytes)
+	result, err := m.talk.RegisterE2EEPublicKey(ctx, m.session.Token(), publicBytes)
 	if err != nil {
 		return storage.DeviceKey{}, false, err
 	}
@@ -169,16 +183,27 @@ func (m *Manager) EncryptText(ctx context.Context, to, text string) (string, map
 }
 
 func (m *Manager) DecryptText(ctx context.Context, message Message) (string, error) {
+	payload, err := m.DecryptDataMessage(ctx, message)
+	if err != nil {
+		return "", err
+	}
+	text, _ := payload["text"].(string)
+	return text, nil
+}
+
+// DecryptDataMessage decrypts an E2EE message and returns its JSON payload.
+func (m *Manager) DecryptDataMessage(ctx context.Context, message Message) (map[string]any, error) {
 	if message.To == "" || message.From == "" || len(message.Chunks) < 5 {
-		return "", fmt.Errorf("E2EE message fields are missing")
+		return nil, fmt.Errorf("E2EE message fields are missing")
 	}
 	chunks := make([][]byte, len(message.Chunks))
 	for index, chunk := range message.Chunks {
 		chunks[index] = chunkBytes(chunk)
 	}
 	if len(chunks[3]) != 4 || len(chunks[4]) != 4 {
-		return "", fmt.Errorf("E2EE key ID chunk is invalid")
+		return nil, fmt.Errorf("E2EE key ID chunk is invalid")
 	}
+
 	senderKeyID := int32(binary.BigEndian.Uint32(chunks[3]))
 	receiverKeyID := int32(binary.BigEndian.Uint32(chunks[4]))
 	version := int32(2)
@@ -187,6 +212,7 @@ func (m *Manager) DecryptText(ctx context.Context, message Message) (string, err
 			version = int32(parsed)
 		}
 	}
+
 	var shared []byte
 	if message.ToType == 0 || message.To[0] == 'u' || message.To[0] == 'U' {
 		isSelf := message.From == m.session.MID
@@ -196,53 +222,53 @@ func (m *Manager) DecryptText(ctx context.Context, message Message) (string, err
 		}
 		ownKey, err := m.ownKey(ownKeyID)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		peerPublic, err := m.publicKey(ctx, peerMID, peerKeyID, 1)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		shared, err = x25519(bytesField(ownKey, 5), peerPublic)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 	} else {
 		group, err := m.groupKeyByID(ctx, message.To, receiverKeyID)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if group.id != receiverKeyID {
-			return "", fmt.Errorf("E2EE group key ID does not match")
+			return nil, fmt.Errorf("E2EE group key ID does not match")
 		}
 		var senderPublic []byte
 		if message.From == m.session.MID {
 			own, err := m.ownKey(senderKeyID)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			senderPublic = bytesField(own, 4)
 		} else {
 			senderPublic, err = m.publicKey(ctx, message.From, senderKeyID, 1)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 		}
 		shared, err = x25519(group.key, senderPublic)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		version = group.version
 	}
+
 	plaintext, err := decryptPayload(message, chunks, shared, version, senderKeyID, receiverKeyID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(plaintext, &payload); err != nil {
-		return "", err
+		return nil, fmt.Errorf("E2EE payload JSON: %w", err)
 	}
-	text, _ := payload["text"].(string)
-	return text, nil
+	return payload, nil
 }
 
 func (m *Manager) groupKeyByID(ctx context.Context, mid string, groupKeyID int32) (negotiatedKey, error) {
@@ -252,7 +278,7 @@ func (m *Manager) groupKeyByID(ctx context.Context, mid string, groupKeyID int32
 	if ok && cached.id == groupKeyID && time.Now().Before(cached.expires) {
 		return cached, nil
 	}
-	result, err := m.talk.GetE2EEGroupSharedKey(ctx, m.session.AccessToken, mid, groupKeyID)
+	result, err := m.talk.GetE2EEGroupSharedKey(ctx, m.session.Token(), mid, groupKeyID)
 	if err != nil {
 		return negotiatedKey{}, err
 	}
@@ -329,7 +355,7 @@ func (m *Manager) keychain() ([]map[int16]any, error) {
 	}
 	metadata, ok := m.session.E2EEMetadata.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("E2EE metadata is missing; QR login is required")
+		return nil, fmt.Errorf("%w: no saved device keychain", ErrDeviceKeyNotFound)
 	}
 	encrypted, err := base64Field(metadata, "encryptedKeyChain")
 	if err != nil {
@@ -375,7 +401,7 @@ func (m *Manager) keychain() ([]map[int16]any, error) {
 		}
 	}
 	if len(keys) == 0 {
-		return nil, fmt.Errorf("E2EE device key was not found")
+		return nil, ErrDeviceKeyNotFound
 	}
 	m.mu.Lock()
 	m.keys = keys
@@ -407,10 +433,10 @@ func (m *Manager) ownKey(keyID int32) (map[int16]any, error) {
 		for _, key := range keys {
 			available = append(available, int32Field(key, 2))
 		}
-		return nil, fmt.Errorf("E2EE device key was not found keyId=%d available=%v", keyID, available)
+		return nil, fmt.Errorf("%w: keyId=%d available=%v", ErrDeviceKeyNotFound, keyID, available)
 	}
 	if selected == nil {
-		return nil, fmt.Errorf("E2EE device key was not found")
+		return nil, ErrDeviceKeyNotFound
 	}
 	return selected, nil
 }
@@ -423,7 +449,7 @@ func (m *Manager) publicKey(ctx context.Context, mid string, keyID, version int3
 	if ok && time.Now().Before(cached.expires) {
 		return cached.key, nil
 	}
-	result, err := m.talk.GetE2EEPublicKey(ctx, m.session.AccessToken, mid, version, keyID)
+	result, err := m.talk.GetE2EEPublicKey(ctx, m.session.Token(), mid, version, keyID)
 	if err != nil {
 		return nil, err
 	}
@@ -448,7 +474,7 @@ func (m *Manager) negotiate(ctx context.Context, mid string) (negotiatedKey, err
 	if ok && time.Now().Before(cached.expires) {
 		return cached, nil
 	}
-	result, err := m.talk.NegotiateE2EEPublicKey(ctx, m.session.AccessToken, mid)
+	result, err := m.talk.NegotiateE2EEPublicKey(ctx, m.session.Token(), mid)
 	if err != nil {
 		return negotiatedKey{}, err
 	}
@@ -480,7 +506,7 @@ func (m *Manager) groupKey(ctx context.Context, mid string) (negotiatedKey, erro
 	if ok && time.Now().Before(cached.expires) {
 		return cached, nil
 	}
-	result, err := m.talk.GetLastE2EEGroupSharedKey(ctx, m.session.AccessToken, mid)
+	result, err := m.talk.GetLastE2EEGroupSharedKey(ctx, m.session.Token(), mid)
 	if err != nil {
 		return negotiatedKey{}, err
 	}
@@ -529,7 +555,7 @@ func (m *Manager) unwrapGroupKey(ctx context.Context, fields map[int16]any) (neg
 }
 
 func (m *Manager) registerGroupKey(ctx context.Context, mid string) (negotiatedKey, error) {
-	result, err := m.talk.GetLastE2EEPublicKeys(ctx, m.session.AccessToken, mid)
+	result, err := m.talk.GetLastE2EEPublicKeys(ctx, m.session.Token(), mid)
 	if err != nil {
 		return negotiatedKey{}, err
 	}
@@ -574,7 +600,7 @@ func (m *Manager) registerGroupKey(ctx context.Context, mid string) (negotiatedK
 		keyIDs = append(keyIDs, keyID)
 		encrypted = append(encrypted, wrapped)
 	}
-	registered, err := m.talk.RegisterE2EEGroupKey(ctx, m.session.AccessToken, mid, members, keyIDs, encrypted)
+	registered, err := m.talk.RegisterE2EEGroupKey(ctx, m.session.Token(), mid, members, keyIDs, encrypted)
 	if err != nil {
 		return negotiatedKey{}, err
 	}
@@ -781,4 +807,66 @@ func equal(left, right []byte) bool {
 		different |= left[index] ^ right[index]
 	}
 	return different == 0
+}
+
+const mediaTagChunkSize = 128 * 1024
+
+func mediaChunkDigests(data []byte) []byte {
+	var result []byte
+	for offset := 0; offset < len(data); offset += mediaTagChunkSize {
+		end := offset + mediaTagChunkSize
+		if end > len(data) {
+			end = len(data)
+		}
+		digest := sha256.Sum256(data[offset:end])
+		result = append(result, digest[:]...)
+	}
+	return result
+}
+
+// DecryptByKeyMaterial verifies the media HMAC before AES-256-CTR decryption.
+func (m *Manager) DecryptByKeyMaterial(rawData []byte, keyMaterial string) ([]byte, error) {
+	secret, err := base64.StdEncoding.DecodeString(keyMaterial)
+	if err != nil {
+		return nil, fmt.Errorf("decode E2EE media key material: %w", err)
+	}
+	if len(secret) == 0 {
+		return nil, fmt.Errorf("E2EE media key material is empty")
+	}
+
+	reader := hkdf.New(sha256.New, secret, nil, []byte("FileEncryption"))
+	derived := make([]byte, 76)
+	if _, err := io.ReadFull(reader, derived); err != nil {
+		return nil, fmt.Errorf("derive E2EE media keys: %w", err)
+	}
+	if len(rawData) < sha256.Size {
+		return nil, fmt.Errorf("E2EE media ciphertext is too short")
+	}
+
+	encData := rawData[:len(rawData)-sha256.Size]
+	signature := rawData[len(rawData)-sha256.Size:]
+	macKey := derived[32:64]
+
+	wholeMAC := hmac.New(sha256.New, macKey)
+	_, _ = wholeMAC.Write(encData)
+	valid := hmac.Equal(signature, wholeMAC.Sum(nil))
+
+	if !valid {
+		chunkMAC := hmac.New(sha256.New, macKey)
+		_, _ = chunkMAC.Write(mediaChunkDigests(encData))
+		valid = hmac.Equal(signature, chunkMAC.Sum(nil))
+	}
+	if !valid {
+		return nil, fmt.Errorf("E2EE media HMAC verification failed")
+	}
+
+	nonce := make([]byte, aes.BlockSize)
+	copy(nonce, derived[64:76])
+	block, err := aes.NewCipher(derived[:32])
+	if err != nil {
+		return nil, err
+	}
+	plaintext := make([]byte, len(encData))
+	cipher.NewCTR(block, nonce).XORKeyStream(plaintext, encData)
+	return plaintext, nil
 }

@@ -10,9 +10,11 @@ import (
 
 type Session struct {
 	AccessToken    string      `json:"access_token"`
+	PrimaryToken   string      `json:"primary_token,omitempty"`
 	RefreshToken   string      `json:"refresh_token,omitempty"`
 	Application    string      `json:"application,omitempty"`
 	UserAgent      string      `json:"user_agent,omitempty"`
+	SystemVersion  string      `json:"system_version,omitempty"`
 	TokenRefreshAt int64       `json:"token_refresh_at,omitempty"`
 	Certificate    string      `json:"certificate,omitempty"`
 	MID            string      `json:"mid,omitempty"`
@@ -86,4 +88,11 @@ func (f File) Save(session Session) error {
 		return fmt.Errorf("session could not be replaced: %w", err)
 	}
 	return nil
+}
+
+func (s Session) Token() string {
+	if s.PrimaryToken != "" {
+		return s.PrimaryToken
+	}
+	return s.AccessToken
 }
