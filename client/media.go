@@ -12,9 +12,21 @@ func (c *Client) DownloadMediaByE2EE(ctx context.Context, message Message) (*obs
 	if c == nil || c.Transport == nil || c.E2EE == nil {
 		return nil, fmt.Errorf("LINE client is not initialized")
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	if c.accessToken() == "" {
+		return nil, fmt.Errorf("LINE access token is empty")
+	}
+
+	obsToken, err := c.obsGeneralAccessToken(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("acquire OBS_GENERAL access token: %w", err)
+	}
 
 	mediaClient := obs.New(c.Transport, c.E2EE)
-	return mediaClient.DownloadMediaByE2EE(ctx, obs.Message{
+	obsMessage := obs.Message{
 		ID:          message.ID,
 		To:          message.To,
 		From:        message.From,
@@ -22,5 +34,7 @@ func (c *Client) DownloadMediaByE2EE(ctx context.Context, message Message) (*obs
 		ContentType: message.ContentType,
 		Metadata:    message.Metadata,
 		Chunks:      message.Chunks,
-	}, c.accessToken())
+	}
+
+	return mediaClient.DownloadMediaByE2EE(ctx, obsMessage, obsToken)
 }

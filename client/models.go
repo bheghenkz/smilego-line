@@ -1,5 +1,9 @@
 package client
 
+import (
+	"strings"
+)
+
 type Message struct {
 	ID          string
 	To          string
@@ -83,8 +87,9 @@ func parseOperation(value any) (Operation, bool) {
 }
 
 func parseMessage(raw map[int16]any) Message {
-	metadata, _ := raw[18].(map[any]any)
+	metadata := parseContentMetadata(raw[18])
 	chunks, _ := raw[20].([]any)
+
 	return Message{
 		ID:          stringField(raw, 4),
 		To:          stringField(raw, 2),
@@ -96,6 +101,40 @@ func parseMessage(raw map[int16]any) Message {
 		Chunks:      chunks,
 		Raw:         raw,
 	}
+}
+
+func parseContentMetadata(value any) map[any]any {
+	result := make(map[any]any)
+
+	switch metadata := value.(type) {
+	case map[any]any:
+		for key, item := range metadata {
+			result[key] = item
+		}
+	case map[string]any:
+		for key, item := range metadata {
+			result[key] = item
+		}
+	case map[string]string:
+		for key, item := range metadata {
+			result[key] = item
+		}
+	default:
+		return nil
+	}
+
+	normalized := make(map[any]any, len(result))
+	for key, item := range result {
+		if name, ok := key.(string); ok {
+			normalized[strings.ToUpper(strings.TrimSpace(name))] = item
+		} else {
+			normalized[key] = item
+		}
+	}
+	if len(normalized) == 0 {
+		return nil
+	}
+	return normalized
 }
 
 func stringField(fields map[int16]any, id int16) string {

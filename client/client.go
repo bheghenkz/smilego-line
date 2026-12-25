@@ -30,6 +30,9 @@ type Client struct {
 	tokenRefresh  *service.AccessTokenRefresh
 	store         storage.File
 	refreshMu     sync.Mutex
+	obsTokenMu    sync.Mutex
+	obsToken      string
+	obsTokenUntil time.Time
 	sessionMu     sync.RWMutex
 	syncMu        sync.Mutex
 	messageMu     sync.RWMutex

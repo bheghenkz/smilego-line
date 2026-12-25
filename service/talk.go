@@ -17,6 +17,11 @@ type Profile struct {
 	Raw           map[int16]any
 }
 
+const (
+	ProfileAttributeDisplayName   int32 = 2
+	ProfileAttributeStatusMessage int32 = 16
+)
+
 type Contact struct {
 	MID         string
 	DisplayName string
@@ -144,6 +149,15 @@ func (t *Talk) GetProfile(ctx context.Context, accessToken string) (Profile, err
 		StatusMessage: stringField(raw, 24),
 		Raw:           raw,
 	}, nil
+}
+
+func (t *Talk) UpdateProfileAttribute(ctx context.Context, accessToken string, attribute int32, value string) error {
+	_, err := t.service.Call(ctx, "updateProfileAttribute", []protocol.Field{
+		protocol.F(1, protocol.I32, t.requestID.Add(1)),
+		protocol.F(2, protocol.I32, attribute),
+		protocol.F(3, protocol.String, value),
+	}, accessToken)
+	return err
 }
 
 func (t *Talk) GenerateUserTicket(ctx context.Context, accessToken string, expirationTime int64, maxUseCount int32) (any, error) {

@@ -33,9 +33,13 @@ type Media struct {
 }
 
 type Client struct {
-	transport *transport.Client
-	e2ee      *e2ee.Manager
-	host      string
+	transport         *transport.Client
+	e2ee              *e2ee.Manager
+	host              string
+	coverUploadURL    string
+	coverReadURLs     []string
+	coverApplyURL     string
+	profileUploadURLs []string
 }
 
 func New(httpClient *transport.Client, manager *e2ee.Manager) *Client {
@@ -102,7 +106,9 @@ func (c *Client) DownloadMediaByE2EE(
 	headers := make(http.Header)
 	headers.Set("X-Talk-Meta", talkMeta)
 
-	encryptedData, responseHeaders, err := c.transport.GetURL(ctx, endpoint, accessToken, headers)
+	var encryptedData []byte
+	var responseHeaders http.Header
+	encryptedData, responseHeaders, err = c.transport.GetURLWithHost(ctx, endpoint, accessToken, headers, "obs.line-apps.com")
 	if err != nil {
 		return nil, fmt.Errorf("download OBS media object: %w", err)
 	}
@@ -122,7 +128,10 @@ func (c *Client) DownloadMediaByE2EE(
 }
 
 func resolveMediaContentType(metadata map[any]any, responseHeaders http.Header) string {
-	contentType := metadataString(metadata, "contentType")
+	contentType := metadataString(metadata, "CONTENTTYPE")
+	if contentType == "" {
+		contentType = metadataString(metadata, "contentType")
+	}
 	if contentType == "" {
 		contentType = metadataString(metadata, "CONTENT_TYPE")
 	}
