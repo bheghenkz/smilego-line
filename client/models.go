@@ -5,15 +5,16 @@ import (
 )
 
 type Message struct {
-	ID          string
-	To          string
-	From        string
-	Text        string
-	ToType      int32
-	ContentType int32
-	Metadata    map[any]any
-	Chunks      []any
-	Raw         map[int16]any
+	ID            string
+	To            string
+	From          string
+	DeliveredTime int64
+	Text          string
+	ToType        int32
+	ContentType   int32
+	Metadata      map[any]any
+	Chunks        []any
+	Raw           map[int16]any
 }
 
 type Operation struct {
@@ -91,15 +92,16 @@ func parseMessage(raw map[int16]any) Message {
 	chunks, _ := raw[20].([]any)
 
 	return Message{
-		ID:          stringField(raw, 4),
-		To:          stringField(raw, 2),
-		From:        stringField(raw, 1),
-		Text:        stringField(raw, 10),
-		ToType:      int32(int64Field(raw, 3)),
-		ContentType: int32(int64Field(raw, 15)),
-		Metadata:    metadata,
-		Chunks:      chunks,
-		Raw:         raw,
+		ID:            stringField(raw, 4),
+		To:            stringField(raw, 2),
+		From:          stringField(raw, 1),
+		DeliveredTime: int64Field(raw, 6),
+		Text:          stringField(raw, 10),
+		ToType:        int32(int64Field(raw, 3)),
+		ContentType:   int32(int64Field(raw, 15)),
+		Metadata:      metadata,
+		Chunks:        chunks,
+		Raw:           raw,
 	}
 }
 

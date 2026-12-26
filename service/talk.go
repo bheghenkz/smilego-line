@@ -229,6 +229,13 @@ func (t *Talk) GetPreviousMessages(ctx context.Context, accessToken, boxID strin
 	}, accessToken)
 }
 
+func (t *Talk) UnsendMessage(ctx context.Context, accessToken, messageID string) (any, error) {
+	return t.service.Call(ctx, "unsendMessage", []protocol.Field{
+		protocol.F(1, protocol.I32, t.requestID.Add(1)),
+		protocol.F(2, protocol.String, messageID),
+	}, accessToken)
+}
+
 func (t *Talk) SendMessage(ctx context.Context, accessToken, to, text string, toType int32) (any, error) {
 	return t.sendMessage(ctx, accessToken, to, text, toType, "", nil, nil)
 }

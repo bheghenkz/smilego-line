@@ -167,6 +167,11 @@ func (c *Client) GetPreviousMessages(ctx context.Context, boxID string, delivere
 	return messages, nil
 }
 
+func (c *Client) UnsendMessage(ctx context.Context, messageID string) error {
+	_, err := c.Talk.UnsendMessage(ctx, c.accessToken(), messageID)
+	return err
+}
+
 func (c *Client) SendMessage(ctx context.Context, to, text string, toType *int32) (Message, error) {
 	return c.sendMessageWithMetadata(ctx, to, text, toType, nil)
 }
