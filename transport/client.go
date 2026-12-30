@@ -324,3 +324,60 @@ func (c *Client) getURLWithStatus(
 	}
 	return body, responseHeaders, response.StatusCode, nil
 }
+
+// GetExternalURL downloads a public media URL without LINE-specific headers
+// or authentication. It still uses the configured HTTP transport and limits.
+func (c *Client) GetExternalURL(ctx context.Context, rawURL string) ([]byte, http.Header, error) {
+	if c == nil || c.http == nil {
+		return nil, nil, fmt.Errorf("HTTP client is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline && c.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("external media GET request: %w", err)
+	}
+	request.Header.Set("Accept", "application/json, text/plain, */*")
+	request.Header.Set("Accept-Encoding", "gzip")
+
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, nil, fmt.Errorf("external media GET connection error: %w", err)
+	}
+	defer response.Body.Close()
+
+	responseHeaders := response.Header.Clone()
+	var bodyReader io.Reader = response.Body
+	if strings.EqualFold(strings.TrimSpace(response.Header.Get("Content-Encoding")), "gzip") {
+		gzipReader, gzipErr := gzip.NewReader(response.Body)
+		if gzipErr != nil {
+			return nil, responseHeaders, fmt.Errorf("external media gzip response: %w", gzipErr)
+		}
+		defer gzipReader.Close()
+		bodyReader = gzipReader
+		responseHeaders.Del("Content-Encoding")
+		responseHeaders.Del("Content-Length")
+	}
+
+	body, err := io.ReadAll(io.LimitReader(bodyReader, maxURLResponseBytes+1))
+	if err != nil {
+		return nil, responseHeaders, fmt.Errorf("external media response read: %w", err)
+	}
+	if int64(len(body)) > maxURLResponseBytes {
+		return nil, responseHeaders, fmt.Errorf(
+			"external media response exceeds maximum size of %d bytes",
+			maxURLResponseBytes,
+		)
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return body, responseHeaders, &HTTPError{Status: response.StatusCode, Body: body}
+	}
+	return body, responseHeaders, nil
+}
